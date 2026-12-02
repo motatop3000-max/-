@@ -1,0 +1,171 @@
+import tkinter as tk
+from tkinter import ttk
+
+class Expense:
+    def __init__(self, exp_id: int, title: str, amount: int):
+        self.id = exp_id
+        self.title = title
+        self.amount = amount
+
+LIST, ROW, GRID_FIXED, GRID_ADAPTIVE = "LIST", "ROW", "GRID_FIXED", "GRID_ADAPTIVE"
+
+
+class ExpenseApp(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("Учёт расходов")
+        self.geometry("520x640")
+
+        self.expenses = [
+            Expense(1, "Кофе", 150),
+            Expense(2, "Обед", 350),
+            Expense(3, "Такси", 500),
+        ]
+        self.next_id = 4
+        self.query = ""
+        self.sort_desc = None
+        self.layout = LIST
+
+        self._build_ui()
+        self._refresh()
+
+    def _build_ui(self):
+        head = ttk.Label(self, text="Учёт расходов", font=("Arial", 16, "bold"))
+        head.pack(anchor="w", padx=16, pady=(16, 8))
+
+        form = ttk.Frame(self)
+        form.pack(fill="x", padx=16)
+        self.title_var = tk.StringVar()
+        self.amount_var = tk.StringVar()
+        ttk.Label(form, text="Название").pack(anchor="w")
+        ttk.Entry(form, textvariable=self.title_var).pack(fill="x", pady=(0, 6))
+        ttk.Label(form, text="Сумма").pack(anchor="w")
+        ttk.Entry(form, textvariable=self.amount_var).pack(fill="x", pady=(0, 6))
+        ttk.Button(form, text="Добавить", command=self._add).pack(fill="x", pady=4)
+
+        self.query_var = tk.StringVar()
+        self.query_var.trace_add("write", lambda *_: self._on_query_change())
+        search = ttk.Frame(self)
+        search.pack(fill="x", padx=16, pady=(8, 0))
+        ttk.Label(search, text="Поиск по названию").pack(anchor="w")
+        ttk.Entry(search, textvariable=self.query_var).pack(fill="x")
+
+        controls = ttk.Frame(self)
+        controls.pack(fill="x", padx=16, pady=8)
+        self.sort_btn = ttk.Button(controls, text="Сортировка: выкл.", command=self._toggle_sort)
+        self.sort_btn.pack(side="left", padx=(0, 4))
+        ttk.Button(controls, text="Список", command=lambda: self._set_layout(LIST)).pack(side="left", padx=2)
+        ttk.Button(controls, text="Ряд", command=lambda: self._set_layout(ROW)).pack(side="left", padx=2)
+        ttk.Button(controls, text="Сетка 2", command=lambda: self._set_layout(GRID_FIXED)).pack(side="left", padx=2)
+        ttk.Button(controls, text="Сетка адапт.", command=lambda: self._set_layout(GRID_ADAPTIVE)).pack(side="left", padx=2)
+
+        self.total_var = tk.StringVar()
+        ttk.Label(self, textvariable=self.total_var, font=("Arial", 12, "bold")).pack(anchor="w", padx=16)
+
+        self.view_wrap = ttk.Frame(self)
+        self.view_wrap.pack(fill="both", expand=True, padx=16, pady=8)
+
+    def _add(self):
+        name = self.title_var.get().strip()
+        try:
+            value = int(self.amount_var.get())
+        except ValueError:
+            value = None
+        if name and value is not None and value > 0:
+            self.expenses.append(Expense(self.next_id, name, value))
+            self.next_id += 1
+            self.title_var.set("")
+            self.amount_var.set("")
+            self._refresh()
+
+    def _on_query_change(self):
+        self.query = self.query_var.get()
+        self._refresh()
+
+    def _toggle_sort(self):
+        self.sort_desc = {None: False, False: True, True: None}[self.sort_desc]
+        self.sort_btn.config(text={
+            None: "Сортировка: выкл.",
+            False: "Сортировка: ↑",
+            True: "Сортировка: ↓",
+        }[self.sort_desc])
+        self._refresh()
+
+    def _set_layout(self, layout):
+        self.layout = layout
+        self._refresh()
+
+    def _filtered(self):
+        result = [e for e in self.expenses if self.query.lower() in e.title.lower()]
+        if self.sort_desc is False:
+            result = sorted(result, key=lambda e: e.amount)
+        elif self.sort_desc is True:
+            result = sorted(result, key=lambda e: e.amount, reverse=True)
+        return result
+
+    def _refresh(self):
+        for w in self.view_wrap.winfo_children():
+            w.destroy()
+
+        filtered = self._filtered()
+        self.total_var.set(f"Всего: {sum(e.amount for e in self.expenses)} руб.")
+
+        if self.layout == LIST:
+            wrap = tk.Canvas(self.view_wrap)
+            sb = ttk.Scrollbar(self.view_wrap, orient="vertical", command=wrap.yview)
+            inner = ttk.Frame(wrap)
+            inner.bind("<Configure>", lambda e: wrap.configure(scrollregion=wrap.bbox("all")))
+            wrap.create_window((0, 0), window=inner, anchor="nw", width=460)
+            wrap.configure(yscrollcommand=sb.set)
+            wrap.pack(side="left", fill="both", expand=True)
+            sb.pack(side="right", fill="y")
+            for e in filtered:
+                self._card(inner, e, width=None)
+        elif self.layout == ROW:
+            wrap = tk.Canvas(self.view_wrap)
+            sb = ttk.Scrollbar(self.view_wrap, orient="horizontal", command=wrap.xview)
+            inner = ttk.Frame(wrap)
+            inner.bind("<Configure>", lambda e: wrap.configure(scrollregion=wrap.bbox("all")))
+            wrap.create_window((0, 0), window=inner, anchor="nw")
+            wrap.configure(xscrollcommand=sb.set)
+            wrap.pack(fill="both", expand=True)
+            sb.pack(fill="x")
+            for i, e in enumerate(filtered):
+                self._card(inner, e, width=160)
+                inner.grid_columnconfigure(i)
+            inner.pack()
+        else:
+            columns = 2 if self.layout == GRID_FIXED else max(2, self.winfo_width() // 180)
+            inner = ttk.Frame(self.view_wrap)
+            inner.pack(fill="both", expand=True)
+            for i, e in enumerate(filtered):
+                inner.columnconfigure(i % columns, weight=1)
+                self._card(inner, e, width=None)
+
+    def _card(self, parent, expense, width):
+        frame = ttk.Frame(parent, relief="solid", borderwidth=1, padding=10)
+        if width is not None:
+            frame.configure(width=width)
+        ttk.Label(frame, text=expense.title, font=("Arial", 11, "bold")).pack(anchor="w")
+        ttk.Label(frame, text=f"{expense.amount} руб.").pack(anchor="w")
+        ttk.Button(frame, text="Удалить", command=lambda: self._delete(expense.id)).pack(fill="x", pady=(6, 0))
+
+        if self.layout == ROW:
+            frame.pack(side="left", padx=4, anchor="n")
+        elif self.layout in (GRID_FIXED, GRID_ADAPTIVE):
+            row = [c for c in parent.winfo_children() if c.winfo_manager() == "grid"]
+            idx = len(row)
+            columns = 2 if self.layout == GRID_FIXED else max(2, self.winfo_width() // 180)
+            frame.grid(row=idx // columns, column=idx % columns, sticky="nsew", padx=4, pady=4)
+            frame.pack_propagate(False)
+            frame.configure(height=120)
+        else:
+            frame.pack(fill="x", pady=4)
+
+    def _delete(self, exp_id):
+        self.expenses = [e for e in self.expenses if e.id != exp_id]
+        self._refresh()
+
+
+if __name__ == "__main__":
+    ExpenseApp().mainloop()
